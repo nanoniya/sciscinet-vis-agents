@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; worker-src 'none'">
+<title>Interactive visualization</title>
+<style>
+* {box-sizing:border-box}
+html,body {width:100%;height:100%;margin:0;overflow:hidden}
+body {display:flex;flex-direction:column;background:white;color:#20354b;font:13px system-ui,sans-serif}
+#parameters {display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap;max-height:28%;overflow:auto;
+  flex:none;padding:10px 16px;background:#f8fafc;border-bottom:1px solid #dfe6ec}
+#parameters:empty {display:none}
+#parameters label {display:flex;gap:9px;align-items:center;font-weight:500}
+#parameters output {min-width:3ch;font-variant-numeric:tabular-nums;color:#086c69}
+#parameters input {accent-color:#087d78;width:clamp(88px,16vw,190px)}
+#parameters select {font:inherit;padding:4px 7px;border:1px solid #cad5e0;border-radius:5px;background:white}
+#viewport {position:relative;overflow:hidden;flex:1;touch-action:none}
+#scene {position:absolute;inset:0;transform-origin:0 0}
+#tip {position:fixed;pointer-events:none;z-index:1000;max-width:min(340px,90vw);white-space:pre-wrap;
+  overflow-wrap:anywhere;background:#14263a;color:white;padding:9px 12px;line-height:1.5;
+  border-radius:6px;box-shadow:0 2px 12px #132b4526}
+@media (max-width:599px) {
+  #parameters {padding:8px 10px;gap:8px 15px;max-height:32%;font-size:12px}
+  #parameters label {max-width:100%;gap:6px;white-space:nowrap}
+  #parameters input {width:96px}
+  #parameters select {min-width:0;max-width:170px}
+  #parameters output {min-width:2ch}
+  #tip {font-size:12px;max-width:80vw}
+}
+</style>
+<script>/*__D3__*/</script>
+<script>/*__SANKEY__*/</script>
+</head>
+<body>
+<form id="parameters" onsubmit="return false" aria-label="Visualization controls"></form>
+<div id="viewport"><div id="scene"></div></div>
+<div id="tip" hidden role="tooltip"></div>
+<script type="module">
+const scene = document.querySelector('#scene'), viewport = document.querySelector('#viewport');
+const bar = document.querySelector('#parameters'), tip = document.querySelector('#tip');
+const send = value => parent.postMessage(value, '*');
+const fail = reason => send({type:'error', message:String(reason?.stack || reason).slice(0,3000)});
+window.addEventListener('error', event => fail(event.error || event.message));
+window.addEventListener('unhandledrejection', event => fail(event.reason));
+
+let x=0, y=0, scale=1, fit=1, drag;
+function fitViewport() {
+  // Narrow displays open on an overview of the whole generated scene. The
+  // runtime keeps controls at device scale, and users can zoom into details.
+  const w=viewport.clientWidth, h=viewport.clientHeight;
+  if (!w || !h) return;
+  const next=w<600 ? w/740 : 1;
+  if (next!==fit) { fit=next; x=y=0; scale=1; }
+  scene.style.width=w/fit+'px';
+  scene.style.height=h/fit+'px';
+  transform();
+}
+function transform() {
+  scene.style.transform = 'translate('+x+'px,'+y+'px) scale('+(scale*fit)+')';
+}
+function zoom(factor, cx=viewport.clientWidth/2, cy=viewport.clientHeight/2) {
+  if (!Number.isFinite(factor) || factor < 0) return;
+  if (factor===0) { x=y=0; scale=1; }
+  else {
+    const next=Math.max(.1,Math.min(24,scale*factor));
+    x=cx-(cx-x)*next/scale; y=cy-(cy-y)*next/scale; scale=next;
+  }
+  transform();
+}
+viewport.addEventListener('wheel', event => {
+  if (event.defaultPrevented) return;
+  event.preventDefault();
+  const rect=viewport.getBoundingClientRect();
+  zoom(Math.exp(-event.deltaY*.0015),event.clientX-rect.left,event.clientY-rect.top);
+}, {passive:false});
+viewport.addEventListener('pointerdown', event => {
+  if (event.button!==0 || event.defaultPrevented) return;
+  // Leave direct manipulation on marks to the module. Shift always pans.
+  if (!(scale>1 && event.pointerType==='touch') && !event.shiftKey && event.target.closest('svg') && event.target.localName!=='svg') return;
+  drag={id:event.pointerId,x:event.clientX-x,y:event.clientY-y};
+});
+viewport.addEventListener('pointermove', event => {
+  if (!drag || drag.id!==event.pointerId || !event.buttons || event.defaultPrevented) return;
+  if (Math.hypot(event.clientX-drag.x-x,event.clientY-drag.y-y)<3 && !viewport.hasPointerCapture(drag.id)) return;
+  viewport.setPointerCapture(drag.id);
+  x=event.clientX-drag.x; y=event.clientY-drag.y;
+  transform();
+});
+for (const name of ['pointerup','pointercancel','lostpointercapture']) {
+  viewport.addEventListener(name,()=>drag=null);
+}
+let render, original, dispose, controls, scheduled, generation=0;
+const widgets = new Map();
+function schedule() {
+  if (!scheduled && render) scheduled=requestAnimationFrame(()=>{scheduled=0; draw().catch(fail)});
+}
+function register(key, label, options, initial) {
+  const signature=JSON.stringify([label,options]);
+  let widget=widgets.get(key);
+  if (!widget || widget.signature!==signature) {
+    widget?.wrapper.remove();
+    const wrapper=document.createElement('label');
+    wrapper.append(String(label));
+    const select=Array.isArray(options);
+    const field=document.createElement(select?'select':'input');
+    const readout=document.createElement('output');
+    if (select) {
+      for (const item of options) field.add(new Option(String(item),String(item)));
+    } else {
+      Object.assign(field,{type:'range',...options});
+      wrapper.append(readout);
+    }
+    field.value=controls[key] ?? initial;
+    if (select && field.selectedIndex<0) field.selectedIndex=0;
+    const update=()=>{
+      controls[key]=select ? field.value : field.valueAsNumber;
+      readout.value=field.value;
+    };
+    update();
+    field.addEventListener('input',()=>{update();schedule()});
+    wrapper.append(field);
+    bar.append(wrapper);
+    widget={signature,wrapper};
+    widgets.set(key,widget);
+  }
+  widget.active=true;
+  return controls[key];
+}
+const helpers={
+  registerSlider:(key,label,min,max,step,initial)=>register(key,label,{min,max,step},initial??min),
+  registerSelect:(key,label,options,initial)=>register(key,label,options,initial??options[0]),
+  hideTooltip:()=>tip.hidden=true,
+  showTooltip(event,text) {
+    tip.textContent=String(text);
+    tip.hidden=false;
+    tip.style.left=Math.max(4,Math.min(event.clientX+12,innerWidth-tip.offsetWidth-6))+'px';
+    tip.style.top=Math.max(4,Math.min(event.clientY+12,innerHeight-tip.offsetHeight-6))+'px';
+  }
+};
+let drawing=false, pending=false;
+async function draw() {
+  if (!render) return;
+  if (drawing) {pending=true;return}
+  drawing=true;
+  const id=generation;
+  try {
+    dispose?.(); dispose=undefined;
+    helpers.hideTooltip();
+    fitViewport();
+    scene.replaceChildren();
+    for (const widget of widgets.values()) widget.active=false;
+    const cleanup=await render(scene,structuredClone(original),controls,helpers);
+    if (typeof cleanup==='function') dispose=cleanup;
+    for (const [key,widget] of widgets) {
+      if (!widget.active) {widget.wrapper.remove();widgets.delete(key)}
+    }
+    if (id===generation) send({type:'ready'});
+  } finally {
+    drawing=false;
+    if (pending) {pending=false;schedule()}
+  }
+}
+new ResizeObserver(schedule).observe(viewport);
+async function load(message) {
+  const id=++generation;
+  render=null;
+  dispose?.(); dispose=undefined;
+  widgets.clear(); bar.replaceChildren(); scene.replaceChildren();
+  controls=Object.create(null);
+  original=message.data;
+  zoom(0);
+  const url=URL.createObjectURL(new Blob([message.javascript],{type:'text/javascript'}));
+  try {
+    const module=await import(url);
+    if (id!==generation) return;
+    if (typeof module.render!=='function') throw Error('Missing named export render');
+    render=module.render;
+    await draw();
+  } finally {URL.revokeObjectURL(url)}
+}
+
+// Export static geometry and paint. Leave scripts, handlers, embedded HTML,
+// animations and resource URLs behind in the opaque runtime.
+function staticSvg(el) {
+  const clone=el.cloneNode(true);
+  const originals=[el,...el.querySelectorAll('*')], copies=[clone,...clone.querySelectorAll('*')];
+  const allowed=new Set(('svg g defs symbol use path rect circle ellipse line polygon polyline text tspan '+
+    'textPath title desc clipPath mask marker pattern linearGradient radialGradient stop').split(' '));
+  const paint=['fill','stroke','stroke-width','stroke-dasharray','stroke-linecap','stroke-linejoin',
+    'fill-opacity','stroke-opacity','font-family','font-size','font-weight','opacity','text-anchor',
+    'dominant-baseline','color','display','visibility','stop-color','stop-opacity'];
+  copies.forEach((node,i)=>{
+    if (!allowed.has(node.localName) || node.namespaceURI!=='http://www.w3.org/2000/svg') {
+      node.remove(); return;
+    }
+    for (const attr of [...node.attributes]) {
+      const key=attr.localName.toLowerCase();
+      if (key.startsWith('on') || ['style','base','src'].includes(key) ||
+          (key==='href' && !attr.value.startsWith('#')) ||
+          (/url\s*\(/i.test(attr.value) && !/^url\(["']?#[\w.-]+["']?\)$/i.test(attr.value)) ||
+          attr.value.includes('\\')) node.removeAttributeNode(attr);
+    }
+    const style=getComputedStyle(originals[i]);
+    for (const prop of paint) {
+      const value=style.getPropertyValue(prop);
+      if (!/url\s*\(/i.test(value) && !value.includes('\\')) node.style.setProperty(prop,value);
+    }
+  });
+  return clone;
+}
+function snapshot() {
+  const ns='http://www.w3.org/2000/svg';
+  const root=document.createElementNS(ns,'svg');
+  const box=viewport.getBoundingClientRect();
+  root.setAttribute('width',box.width);
+  root.setAttribute('height',box.height);
+  root.setAttribute('viewBox','0 0 '+box.width+' '+box.height);
+  for (const el of scene.querySelectorAll('svg,canvas')) {
+    if (el.ownerSVGElement) continue;
+    const rect=el.getBoundingClientRect();
+    const canvas=el instanceof HTMLCanvasElement;
+    const clone=canvas ? document.createElementNS(ns,'image') : staticSvg(el);
+    if (canvas) clone.setAttribute('href',el.toDataURL());
+    else {
+      if (!clone.hasAttribute('viewBox')) clone.setAttribute('viewBox','0 0 '+rect.width/(scale*fit)+' '+rect.height/(scale*fit));
+    }
+    clone.setAttribute('x',rect.left-box.left);
+    clone.setAttribute('y',rect.top-box.top);
+    clone.style.width=rect.width+'px';
+    clone.style.height=rect.height+'px';
+    root.append(clone);
+  }
+  if (!root.childElementCount) throw Error('Nothing to export');
+  return new Blob([new XMLSerializer().serializeToString(root)],{type:'image/svg+xml;charset=utf-8'});
+}
+async function download(format) {
+  if (format!=='png' && format!=='svg') return;
+  let blob=snapshot();
+  if (format==='png') {
+    const image=new Image(), url=URL.createObjectURL(blob);
+    try {
+      image.src=url;
+      await image.decode();
+      const canvas=document.createElement('canvas');
+      canvas.width=viewport.clientWidth*2; canvas.height=viewport.clientHeight*2;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='white'; ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      blob=await new Promise(resolve=>canvas.toBlob(resolve));
+    } finally {URL.revokeObjectURL(url)}
+  }
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(blob);
+  link.download='visualization.'+format;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+}
+window.addEventListener('message',({source,data})=>{
+  if (source!==parent || !data) return;
+  if (data.type==='render' && typeof data.javascript==='string') load(data).catch(fail);
+  if (data.type==='zoom') zoom(data.factor);
+  if (data.type==='export') download(data.format).catch(fail);
+});
+</script>
+</body>
+</html>
