@@ -1,0 +1,17 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+.env
+node_modules/
+dist/
+.pytest_cache/
+*.tsbuildinfo
+.cache/
+runs/
+*.log
+data-pipeline/cache/
+/AGENTS.md
+/CONTRACT.md
+.env.*
+!.env.example
