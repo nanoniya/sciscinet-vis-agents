@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+unset OPENROUTER_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL OPENAI_API_KEY
+cd "$(dirname "$0")"
+if [ ! -f frontend/dist/index.html ]; then
+  (cd frontend && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+fi
+cd backend
+uv sync --locked
+uv run --locked playwright install chromium
+exec uv run --locked python serve.py
