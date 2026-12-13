@@ -1,11 +1,9 @@
 import os
 
-PRIVATE_KEYS = (
-    "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_BASE_URL", "OPENAI_API_KEY",
-)
+SUFFIXES = ("_API_KEY", "_AUTH_TOKEN", "_BASE_URL")
 
 
 def sanitize() -> None:
-    for key in PRIVATE_KEYS:
-        os.environ.pop(key, None)
+    for key in list(os.environ):
+        if key.endswith(SUFFIXES):
+            os.environ.pop(key, None)

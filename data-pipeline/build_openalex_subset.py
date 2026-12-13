@@ -108,89 +108,29 @@ def build(dest):
         nfsu=con.execute("select count(*) from works where is_fsu").fetchone()[0]
         print(summary,nfsu)
     lengths = [len(set(w["referenced_works"])) for w in ws]
-    card=f"""# Two views of the OpenAlex sample
+    card=f"""# OpenAlex Subset Data Card
 
-The [OpenAlex](https://openalex.org/) snapshot (CC0, built {date.today().isoformat()}) supports
-two questions. Which fields cite each other within a collection of articles? How do later
-papers cite a focal article relative to its predecessors? The second question needs
-evidence well beyond the articles shown in the workbench.
+Snapshot date: {date.today().isoformat()} (CC0 metadata from [OpenAlex](https://openalex.org/)).
 
-## How we selected the papers
+This local DuckDB + Parquet snapshot backs both projects:
+1. A {len(papers):,}-article exploration corpus for interactive network and trend analysis in Tidal.
+2. Forward-citation counts through 2025 for a {len(ws)}-article focal cohort ({summary[2]}-{summary[3]}) used to compute `CD` and `CD5`.
 
-For the disruption study we drew 400 candidates from each of six overlapping frames
-using OpenAlex sample seed 231. In priority order these are Florida State University
-(I103163165), Computer Science (field 17), Life Sciences, Social Sciences, Physical
-Sciences and Health Sciences. Each article needed a title, a primary topic, 1–30 listed
-authors and 8–35 distinct indexed references. We excluded direct self-links from a
-paper to itself. We assigned duplicate IDs to the first
-eligible frame. Within each frame we sorted by ID, shuffled with one Python random
-stream (seed 231), and kept the first 120 papers. Selection uses neither citation totals nor CD.
+## Sampling procedure
 
-The {len(ws)} focal papers appeared in {summary[2]}–{summary[3]}. They have a median of
-{median(lengths):g} indexed references (range {min(lengths)}–{max(lengths)}). Of these papers, {summary[4]}
-include an FSU affiliation. Frame labels describe selection, so a paper selected from
-Computing can also belong to Physical Sciences. The sample gives the six sources
-equal weight by construction. The restrictions on references and indexing can still
-change measured disruption. The analysis covers articles only.
+For the {len(ws)}-paper disruption cohort, we sampled 400 candidate journal articles ({summary[2]}-{summary[3]}) from each of six overlapping frames using OpenAlex sample seed `231` (FSU `I103163165`, Computer Science, Life, Social, Physical, and Health Sciences), keeping 120 papers per frame with 1-30 authors and 8-35 indexed references (median {median(lengths):g}, range {min(lengths)}-{max(lengths)}; {summary[4]} FSU-affiliated).
 
-The exploration corpus expands this sample to {len(papers):,} articles from 1995–2025,
-including {nfsu:,} with an FSU affiliation. Additional FSU and computing samples,
-title searches for “visualization” and “bibliometric”, and papers citing those search
-results supply more connected examples. The resulting graph illustrates the sample.
-It cannot estimate growth in research output or institutional productivity.
+The {len(papers):,}-paper exploration corpus expands those {len(ws)} papers across 1995-2025 ({nfsu:,} FSU-affiliated) with additional FSU/CS samples and keyword searches (`"visualization"`, `"bibliometric"`).
 
-## Counting later papers
+## Disruption (`CD` and `CD5`) calculation
 
-For each focal article F with reference set R, we query the union of works citing F
-or any member of R, grouped by publication year through 2025. Each work contributes
-once per focal article, even if it cites several predecessors. The sum of
-the annual bins must agree with the API's total for that union. We store these
-{total:,} paper–focal memberships as annual totals in `citation_witnesses`, including
-empty years. This avoids screening out articles with widely cited references.
+Annual union counts (`{total:,}` paper-focal memberships) are stored in `citation_witnesses`, and direct/co-citation edges in `forward_edges`. `CD = (i - j) / (i + j + k)` has {summary[0]} full-window and {summary[1]} five-year scores.
 
-We also retrieve the direct citers of F, paginate to the returned total, and compare
-their reference IDs with R. A later paper citing F alone contributes to i, and one
-also citing any R contributes to j. The remaining members of the union contribute
-to k. We retain direct edges and co-citations with R in `forward_edges`. Individual
-IDs for reference-only papers are absent. A recount can verify i and j from links
-and k from annual totals. It cannot independently reconstruct the underlying
-OpenAlex union without querying the provider again.
-
-CD = (i − j) / (i + j + k). We exclude the publication year and count through 2025
-or just the first five subsequent years (CD5). A zero denominator gives a missing
-score. There are {summary[0]} full-window and {summary[1]} five-year scores. All
-focal years allow five subsequent years of observation. Missing links, merged IDs
-and the use of calendar years can affect this comparison.
-
-## Reading the tables
-
-IDs omit the OpenAlex URL prefix. `citation_edges` runs from citing to cited work
-within the exploration corpus. Coauthor edges count shared works once per pair.
-Author positions determine team size. A position can have multiple affiliation
-rows. `cited_by_count` is a cumulative value at retrieval. It need not match the
-later-year window. The SciSciNet analogues of Team_Size, Year and Disruption are
-`team_size`, `publication_year` and `cd`.
+## Table schema
 
 | Table | Rows | Columns |
 |---|---:|---|
 {chr(10).join(schema)}
-
-## Reuse
-
-Use the frozen DuckDB file or the equivalent Parquet tables for replication. Check
-the hashes from this directory with `shasum -a 256 -c SHA256SUMS`. To acquire a new
-snapshot from the repository root with Python 3.12, install the packages in
-`data-pipeline/requirements.txt` and run `python data-pipeline/build_openalex_subset.py --output fresh-data`.
-The collector caches responses and stops when the public allowance runs low. Resume
-with the same command after the quota resets. The frozen inputs combine cached
-public metadata and new queries. A later download can yield different records.
-
-To check the counting method on a fresh download, run
-`python data-pipeline/spot_check.py fresh-data/sciscinet_subset.duckdb`.
-This selects one small citation neighborhood per frame and enumerates its later papers
-by ID for both windows. It requires API access and the matching candidate cache. The
-check covers small unions only. The local study replay uses the frozen tables and
-does not call OpenAlex.
 """
     (dest/"DATASET_CARD.md").write_text(card)
     (dest/"SHA256SUMS").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"

@@ -10,10 +10,9 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
 
-PRIVATE = ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-           "ANTHROPIC_BASE_URL", "OPENAI_API_KEY")
-for key in PRIVATE:
-    os.environ.pop(key, None)
+from .environment import sanitize
+
+sanitize()
 
 import jsonschema
 

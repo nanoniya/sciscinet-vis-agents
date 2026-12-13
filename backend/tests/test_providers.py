@@ -10,11 +10,12 @@ SCHEMA = {"type":"object","properties":{"status":{"type":"string"}},
 
 @pytest.mark.parametrize("kind", ["codex", "claude"])
 def test_cli_isolation(kind, monkeypatch):
-    for key in (*p.PRIVATE, "COMPATIBLE_KEY"):
+    keys = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COMPATIBLE_KEY")
+    for key in keys:
         monkeypatch.setenv(key, "sentinel")
     monkeypatch.setenv("WHALES_PROVIDER",kind)
     def invoke(argv, **kw):
-        assert all(k not in kw["env"] for k in (*p.PRIVATE, "COMPATIBLE_KEY"))
+        assert all(k not in kw["env"] for k in keys)
         assert "sentinel" not in kw["input"] and "sentinel" not in str(argv)
         if kind=="codex":
             assert "--ephemeral" in argv and "read-only" in argv

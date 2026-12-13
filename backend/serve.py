@@ -1,7 +1,8 @@
 """Serve the production build and API on one loopback origin."""
 import os
-for key in "OPENROUTER_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL OPENAI_API_KEY".split():
-    os.environ.pop(key, None)
+for key in list(os.environ):
+    if key.endswith(("_API_KEY", "_AUTH_TOKEN", "_BASE_URL")):
+        os.environ.pop(key, None)
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware

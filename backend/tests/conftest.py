@@ -1,8 +1,8 @@
 import os
 
-for name in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-             "ANTHROPIC_BASE_URL", "OPENAI_API_KEY"):
-    os.environ.pop(name, None)
+for name in list(os.environ):
+    if name.endswith(("_API_KEY", "_AUTH_TOKEN", "_BASE_URL")):
+        os.environ.pop(name, None)
 
 import duckdb
 import pytest

@@ -1,7 +1,8 @@
-"""Idempotent public OpenAlex requests. No keys or contact information."""
+"""Fetch public OpenAlex works and cache JSON responses locally."""
 import os
-for key in "OPENROUTER_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL OPENAI_API_KEY".split():
-    os.environ.pop(key, None)
+for key in list(os.environ):
+    if key.endswith(("_API_KEY", "_AUTH_TOKEN", "_BASE_URL")):
+        os.environ.pop(key, None)
 from pathlib import Path
 import hashlib, gzip, json, time, httpx, threading
 from concurrent.futures import ThreadPoolExecutor
